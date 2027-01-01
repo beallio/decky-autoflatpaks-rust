@@ -47,7 +47,7 @@ Call methods with positional arguments using `callable` from `@decky/api`. `inst
 | `list_appdata` | `location` | `string[]` |
 | `migrate_appdata` | `application, source, destination` | `Action` |
 
-Queries reject with a readable string on failure. Flatpak operations return `{ ok: true, message }` or `{ ok: false, code, message }`, with `code` set to `not_authorized` or `failed`.
+`Update` and `Unused` rows contain the display `name`. `install` and `update` return `ok: false` when Flatpak changed the app but skipped a related part. Queries reject with a readable string on failure. Flatpak operations return `{ ok: true, message }` or `{ ok: false, code, message }`, with `code` set to `not_authorized` or `failed`.
 
 ## Security boundary
 

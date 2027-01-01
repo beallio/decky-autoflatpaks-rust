@@ -88,7 +88,7 @@ test("notification grammar includes zero", () => {
   assert.equal(updatingLabel(2), "Updating 2 packages...");
 });
 
-const update = { application: a.application, installation: "user", branch: "stable", remote: "flathub", op: "u" };
+const update = { name: a.name, application: a.application, installation: "user", branch: "stable", remote: "flathub", op: "u" };
 test("matching checks branch, remote and installation, without guessing an architecture", () => {
   const other = [{ ...a, installation: "system" }, { ...a, branch: "beta" }, { ...a, origin: "other" }];
   assert.deepEqual(matchPackages([update], [...other, a]), [a]);

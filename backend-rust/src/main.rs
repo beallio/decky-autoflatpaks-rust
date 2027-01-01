@@ -90,7 +90,7 @@ async fn mutate(home: &Path, method: &str, args: &[Value]) -> MethodResult {
             {
                 message.push_str(&format!(" AppData cleanup failed: {e}"));
             }
-            result
+            result.and_then(flatpak::complete)
         }
         ("uninstall", [r, k, inst, no_related]) => {
             let target = format!("{}/{}", kind(k)?, reference(r)?);
@@ -106,6 +106,7 @@ async fn mutate(home: &Path, method: &str, args: &[Value]) -> MethodResult {
                 boolean(keep_mask)?,
             )
             .await
+            .and_then(flatpak::complete)
         }
         ("repair", [inst, dry_run]) => {
             flatpak::repair(flatpak::flag(text(inst)?)?, boolean(dry_run)?).await

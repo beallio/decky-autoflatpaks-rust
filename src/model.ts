@@ -20,6 +20,7 @@ export interface Package {
   eol: string | null;
 }
 export interface Unused {
+  name: string;
   application: string;
   branch: string;
   installation: Installation;

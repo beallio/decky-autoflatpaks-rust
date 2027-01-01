@@ -170,7 +170,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
       const action = remove ? "uninstall" : "update";
       return {
         key: `${action}:${installation}:${p?.kind}:${p?.ref ?? `${application}/${branch}`}`,
-        label: `${labels[action]} ${p?.name || application} (${installationLabel[installation]})`,
+        label: `${labels[action]} ${row.name} (${installationLabel[installation]})`,
         async run() {
           if (remove) {
             if (!p) throw new Error("Could not identify a unique installed package.");

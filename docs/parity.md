@@ -43,6 +43,7 @@ Compared with jurassicplayer/decky-autoflatpaks 1.6.8. Tested on 2027-01-01 on a
 
 - The scheduler uses a one-minute timer. The original waited for a change of the battery state.
 - A failed scheduled check runs again after 15 minutes. The original waited for the next interval.
+- When Flatpak changes an app but skips one of its parts, such as codecs, the change is listed as failed with the reason. Flatpak and the original report success. Covered by a test with real Flatpak output, not repeated on the VM.
 - Not carried over: the "Work in progress" roadmap text, and `getSpaceRemaining`, which no screen used.
 
 ## Limits

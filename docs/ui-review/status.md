@@ -1,8 +1,10 @@
 # UI fix plan status
 
-Reviewer: agy, model `gemini-4-neon-high`. Two rounds on 2027-01-01. Round 1 findings and fix plan: [round-1.md](round-1.md). Round 2: [round-2.md](round-2.md), with 0 open critical and 0 open high findings.
+Reviewer: agy, model `gemini-4-neon-high`. Three rounds on 2027-01-01. Round 1 findings and fix plan: [round-1.md](round-1.md). Round 2: [round-2.md](round-2.md), with 0 open critical and 0 open high findings.
 
-The four items that round 2 left open (UI-11, UI-22, UI-23, UI-24) were fixed after it and checked on the VM, not by a third review.
+Round 3: [round-3.md](round-3.md), on the version with the round 2 fixes, with 0 open critical, 0 high, 4 medium (UI-17, UI-25, UI-26, UI-27) and 1 low (UI-24).
+
+These five items were fixed after round 3 and checked on the VM, not by a fourth review.
 
 | ID | Status | Note |
 |---|---|---|
@@ -22,11 +24,14 @@ The four items that round 2 left open (UI-11, UI-22, UI-23, UI-24) were fixed af
 | UI-14 | fixed |  |
 | UI-15 | fixed |  |
 | UI-16 | fixed |  |
-| UI-17 | fixed |  |
+| UI-17 | fixed | Round 3: the backend now returns app names, so the updates list shows them before the package list is loaded |
 | UI-18 | fixed |  |
 | UI-19 | fixed |  |
 | UI-20 | fixed |  |
 | UI-21 | fixed |  |
 | UI-22 | fixed | Found in round 2 |
 | UI-23 | fixed | Found in round 2 |
-| UI-24 | fixed | Found in round 2 |
+| UI-24 | fixed | Found in round 2. Round 3: focus also stays after a second failed retry |
+| UI-25 | fixed | Found in round 3. A progress bar replaces the oversized spinner |
+| UI-26 | fixed | Found in round 3. The status stays above the scrolling part of Advanced |
+| UI-27 | fixed | Found in round 3. One shared hook returns focus after a job on Settings, Browse and Advanced |

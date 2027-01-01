@@ -415,6 +415,20 @@ fn transactions(result: Output, installation: &str, unused: bool) -> Result<Vec<
     Ok(rows)
 }
 
+fn add_names(rows: &mut [Value], list: &str) {
+    let names: HashMap<_, _> = list
+        .lines()
+        .filter_map(|line| line.rsplit_once('\t'))
+        .filter(|(_, name)| !name.is_empty())
+        .collect();
+    for row in rows {
+        let id = row["application"].as_str().unwrap_or_default();
+        let key = format!("{id}\t{}", row["branch"].as_str().unwrap_or_default());
+        let name = names.get(key.as_str()).copied().unwrap_or(id).to_owned();
+        row["name"] = name.into();
+    }
+}
+
 pub async fn proposals(unused: bool) -> MethodResult {
     let (command, option) = if unused {
         ("uninstall", "--unused")
@@ -422,8 +436,15 @@ pub async fn proposals(unused: bool) -> MethodResult {
         ("update", "--no-deps")
     };
     let fetch = async |installation: &str| {
-        let result = run("flatpak", &[command, flag(installation)?, option]).await?;
-        transactions(result, installation, unused)
+        let inst = flag(installation)?;
+        let command = [command, inst, option];
+        let (result, names) = tokio::join!(
+            run("flatpak", &command),
+            query(["list", inst, "-a", "--columns=application,branch,name"])
+        );
+        let mut rows = transactions(result?, installation, unused)?;
+        add_names(&mut rows, &names.unwrap_or_default());
+        Ok(rows)
     };
     let (user, system) = tokio::join!(fetch("user"), fetch("system"));
     match (user, system) {
@@ -536,8 +557,39 @@ pub async fn mask(inst: &str, reference: &str, remove: bool) -> Result<String, S
     }
 }
 
+/// Runs an install and returns Flatpak's warnings. Flatpak exits with 0 when
+/// only a related part, such as translations or codecs, could not be installed.
+async fn deploy(args: &[&str]) -> Result<String, String> {
+    let result = run("flatpak", args).await?;
+    let warnings = skipped(&result.stderr);
+    result.check().map(|_| warnings)
+}
+
+fn skipped(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Warning: Failed to "))
+        .collect::<Vec<_>>()
+        .join("\nFailed to ")
+}
+
+/// Turns the warnings of a successful `deploy` into a visible failure.
+pub fn complete(warnings: String) -> Result<String, String> {
+    if warnings.is_empty() {
+        return Ok(warnings);
+    }
+    let reason = if warnings.contains("not allowed for user") {
+        DENIED
+    } else {
+        "Try again later."
+    };
+    Err(format!(
+        "The app was changed, but some of its parts were not. {reason}\nFailed to {warnings}"
+    ))
+}
+
 pub async fn install(inst: &str, reference: &str, origin: &str) -> Result<String, String> {
-    query(["install", inst, "--noninteractive", origin, reference]).await
+    deploy(&["install", inst, "--noninteractive", origin, reference]).await
 }
 
 pub async fn uninstall(inst: &str, reference: &str, no_related: bool) -> Result<String, String> {
@@ -558,7 +610,7 @@ pub async fn update(
     if keep_mask {
         mask(inst, reference, true).await?;
     }
-    let result = query([
+    let result = deploy(&[
         "install",
         inst,
         "--noninteractive",
@@ -675,6 +727,26 @@ mod tests {
         for pattern in ["runtime/org.test.A", "org.test", "*/arm", "*//beta", ""] {
             assert!(!masked(pattern, "app", reference), "{pattern}");
         }
+    }
+
+    #[test]
+    fn partial_installs_are_not_reported_as_success() {
+        let stderr = "Warning: Failed to install org.test.codecs: Flatpak system operation Deploy not allowed for user\nF: other\n";
+        let error = complete(skipped(stderr)).unwrap_err();
+        assert!(error.contains("org.test.codecs") && error.contains(DENIED));
+        assert_eq!(action(Err(error))["code"], "not_authorized");
+        assert!(complete(skipped("Warning: org.test is end-of-life\n")).is_ok());
+    }
+
+    #[test]
+    fn proposals_use_names_and_fall_back_to_the_id() {
+        let mut rows = [
+            json!({"application": "org.a", "branch": "stable"}),
+            json!({"application": "org.a", "branch": "beta"}),
+        ];
+        add_names(&mut rows, "org.a\tstable\tApp A\norg.b\tstable\tB");
+        assert_eq!(rows[0]["name"], "App A");
+        assert_eq!(rows[1]["name"], "org.a");
     }
 
     #[test]

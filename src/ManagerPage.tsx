@@ -14,7 +14,7 @@ export function ManagerPage() {
     <Tabs activeTab={tab} onShowTab={setTab} autoFocusContents tabs={[
       { id: "browse", title: "Browse", content: <div style={page}><BrowseTab value={filters} change={setFilters} /></div> },
       { id: "history", title: "History", content: <div style={page}><HistoryTab /></div> },
-      { id: "advanced", title: "Advanced", content: <AdvancedTab /> },
+      { id: "advanced", title: "Advanced", content: <div style={{ ...page, padding: 0 }}><AdvancedTab /></div> },
       { id: "about", title: "About", content: <AboutTab /> }
     ]} />
   </Focusable>;

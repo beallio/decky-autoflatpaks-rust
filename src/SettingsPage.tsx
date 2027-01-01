@@ -1,10 +1,10 @@
 import {
   ConfirmModal, DialogBody, DialogButton, DialogControlsSection, Dropdown, Field, Focusable,
-  ProgressBar, Router, showModal, SliderField, SteamSpinner, ToggleField
+  ProgressBar, Router, showModal, SliderField, ToggleField
 } from "@decky/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { store, useStore } from "./api";
-import { installationLabel, intervalText, joinInterval, matchPackages, message, size, splitInterval, updatesLabel } from "./model";
+import { installationLabel, intervalText, joinInterval, message, size, splitInterval, updatesLabel } from "./model";
 
 export const managerRoute = "/autoflatpaks";
 export function useFolders() {
@@ -26,6 +26,35 @@ export function useFolders() {
     void load();
   }, []);
   return { folders, error, loading };
+}
+
+// Steam marks a disabled DialogButton only with this class, and leaves the focus on it.
+const focusables = 'button:not(.Disabled), [tabindex="0"]:not(.Disabled)';
+// A control that is disabled or removed drops controller focus. Give it back when the work is done.
+export function useKeepFocus(busy: string) {
+  const root = useRef<HTMLDivElement>(null);
+  const last = useRef<{ element: HTMLElement; index: number }>();
+  useEffect(() => {
+    const el = root.current;
+    function remember({ target }: FocusEvent) {
+      const element = target as HTMLElement;
+      last.current = { element, index: Array.from(el!.querySelectorAll(focusables)).indexOf(element) };
+    }
+    el?.addEventListener("focusin", remember);
+    return () => el?.removeEventListener("focusin", remember);
+  }, []);
+  // No dependency list: a row can also leave the list without any work in progress.
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (busy || !el || !last.current) return;
+    const active = el.ownerDocument.activeElement;
+    if (active !== el.ownerDocument.body && !(active?.matches(".Disabled") && el.contains(active))) return;
+    const { element, index } = last.current;
+    const items = el.querySelectorAll<HTMLElement>(focusables);
+    const next = el.contains(element) && element.matches(focusables) ? element : items[Math.max(0, Math.min(index, items.length - 1))];
+    next?.focus({ preventScroll: true });
+  });
+  return root;
 }
 
 export function Lines({ lines }: { lines: string[] }) {
@@ -67,20 +96,18 @@ export function Status() {
   }
   return <Field focusable highlightOnFocus label={<span style={{ overflowWrap: "anywhere",
     color: !busy && (error || failed) ? "var(--gpColor-Red, #ec5d5e)" : undefined }}>
-    {busy && !progress && <SteamSpinner style={{ width: 20, height: 20, verticalAlign: "middle", marginRight: 8 }} />}
     {label}
-  </span>} description={progress && <ProgressBar indeterminate={progress.total === 1}
-    nProgress={(progress.current - 1) / progress.total * 100} />}>
+  </span>} description={busy && <ProgressBar indeterminate={!progress || progress.total === 1}
+    nProgress={progress ? (progress.current - 1) / progress.total * 100 : 0} />}>
     {failures.length > 0 && <DialogButton onClick={errors}>View errors ({failures.length})</DialogButton>}
   </Field>;
 }
 
 function Updates() {
-  const { updates, packages } = useStore();
-  const matches = useMemo(() => matchPackages(updates ?? [], packages ?? []), [updates, packages]);
-  return <Lines lines={updates?.length ? updates.map((u, i) => {
+  const { updates } = useStore();
+  return <Lines lines={updates?.length ? updates.map(u => {
     const action = { i: "Install", u: "Update", r: "Remove" }[u.op];
-    return `${action} ${matches[i]?.name || u.application} · ${u.branch} · ${installationLabel[u.installation]} · ${size(u.download_size)}${u.partial ? " (partial)" : ""}`;
+    return `${action} ${u.name} · ${u.branch} · ${installationLabel[u.installation]} · ${size(u.download_size)}${u.partial ? " (partial)" : ""}`;
   }) : ["No updates available."]} />;
 }
 
@@ -94,24 +121,18 @@ export function SettingsPage() {
   const interval = splitInterval(settings?.updateInterval ?? 720);
   const locationDisabled = !settings || !!busy || !!queue.length;
   const queueHint = queue.length ? "Finish the queue before changing locations." : undefined;
-  const checkButton = useRef<HTMLDivElement>(null);
-  const retrying = useRef(false);
-  useLayoutEffect(() => {
-    if (!retrying.current || busy) return;
-    retrying.current = false;
-    const button = checkButton.current;
-    if (settings && button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
-  }, [settings, busy]);
-  return <DialogBody>
+  const [retried, setRetried] = useState(false);
+  const root = useKeepFocus(busy);
+  return <DialogBody><div ref={root} style={{ display: "contents" }}>
     <DialogControlsSection>
       <div className="SettingsDialogSubHeader">Updates</div>
-      {!settings && (error || retrying.current) ? <Field label="Could not load settings" description={error}>
-        <DialogButton disabled={!!busy} onClick={() => { retrying.current = true; void store.loadSettings(); }}>
+      {!settings && (error || retried) ? <Field label="Could not load settings" description={error}>
+        <DialogButton disabled={!!busy} onClick={() => { setRetried(true); void store.loadSettings(); }}>
           {busy ? "Loading…" : "Try Again"}
         </DialogButton>
       </Field> : <Status />}
       <Field label="Check for new versions">
-        <DialogButton ref={checkButton} disabled={!!busy || !settings} onClick={() => store.check("manual")}>
+        <DialogButton disabled={!!busy || !settings} onClick={() => store.check("manual")}>
           {busy === "Checking" ? "Checking…" : "Check for Updates"}
         </DialogButton>
       </Field>
@@ -166,5 +187,5 @@ export function SettingsPage() {
       <div className="SettingsDialogSubHeader">About</div>
       <Field label="Version" focusable highlightOnFocus>{__PLUGIN_VERSION__}</Field>
     </DialogControlsSection>
-  </DialogBody>;
+  </div></DialogBody>;
 }

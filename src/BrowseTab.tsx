@@ -1,12 +1,12 @@
 import { ConfirmModal, DialogButton, Dropdown, Field, Focusable, showModal, TextField } from "@decky/ui";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FaDownload, FaEye, FaEyeSlash, FaSyncAlt, FaTrash } from "react-icons/fa";
 import { store, useStore } from "./api";
 import {
   browse, installationLabel, labels, packageKey, packageSize, size,
   type Filters, type Operation, type Package
 } from "./model";
-import { Lines, Status } from "./SettingsPage";
+import { Lines, Status, useKeepFocus } from "./SettingsPage";
 
 const statuses = { all: "All", installed: "Installed", notinstalled: "Not installed", queued: "Queued", updateable: "Updates available" };
 const filters = [
@@ -188,33 +188,14 @@ export function BrowseTab({ value, change }: FilterProps) {
   const queueFilter = value.status === "queued" ? queue : null;
   const rows = useMemo(() => browse(packages ?? [], value, !!settings?.aggressiveEnabled,
     new Set(queueFilter?.map(job => job.id)), target), [packages, value, settings?.aggressiveEnabled, queueFilter, target]);
-  const root = useRef<HTMLDivElement>(null);
-  const focusIndex = useRef<number | null>(null);
-  const toggle = useCallback((action: Operation, p: Package) => {
-    const list = root.current;
-    const row = list?.ownerDocument.activeElement?.closest(".af-package");
-    if (value.status === "queued" && list && row && list.contains(row)) {
-      focusIndex.current = Array.from(list.querySelectorAll(".af-package")).indexOf(row);
-    }
-    store.toggle(action, p);
-  }, [value.status]);
-  useLayoutEffect(() => {
-    if (!packages) return;
-    const list = root.current;
-    const index = focusIndex.current;
-    focusIndex.current = null;
-    if (index === null || !list || list.ownerDocument.activeElement !== list.ownerDocument.body) return;
-    const cards = list.querySelectorAll(".af-package");
-    const next = cards[Math.min(index, cards.length - 1)] ?? list;
-    next.querySelector<HTMLElement>('button:not(:disabled), [tabindex="0"]')?.focus();
-  }, [rows]);
+  const root = useKeepFocus(busy);
   const disabled = !!busy;
   const render = useCallback((p: Package) => {
     const id = packageKey(p, target);
-    return <PackageRow key={`${id}:${p.origin}`} p={p} disabled={disabled} toggle={toggle}
+    return <PackageRow key={`${id}:${p.origin}`} p={p} disabled={disabled} toggle={store.toggle}
       queuedMask={queued.has(`${p.masked ? "unmask" : "mask"}:${id}`)} queuedUpdate={queued.has(`update:${id}`)}
       queuedInstall={queued.has(`${p.installed ? "uninstall" : "install"}:${id}`)} />;
-  }, [target, queued, disabled, toggle]);
+  }, [target, queued, disabled]);
   function options() {
     showModal(<ConfirmModal bAlertDialog bAllowFullSize strTitle="Filters"><Options value={value} change={change} /></ConfirmModal>);
   }
@@ -242,7 +223,6 @@ export function BrowseTab({ value, change }: FilterProps) {
     {!settings || !packages ? ((!busy || retried) && <Field label={!settings ? "Could not load settings" : "Could not load packages"}>
       <DialogButton disabled={!!busy} onClick={() => {
         setRetried(true);
-        focusIndex.current = 0;
         void (settings ? store.refresh() : store.loadSettings());
       }}>{busy ? "Loading…" : "Try Again"}</DialogButton>
     </Field>) : <>

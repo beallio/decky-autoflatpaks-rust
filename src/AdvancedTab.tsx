@@ -1,8 +1,8 @@
-import { ConfirmModal, DialogBody, DialogButton, DialogControlsSection, Dropdown, Field, showModal, ToggleField } from "@decky/ui";
+import { ConfirmModal, DialogBody, DialogButton, DialogControlsSection, Dropdown, Field, Focusable, showModal, ToggleField } from "@decky/ui";
 import { useState } from "react";
 import { store, useStore } from "./api";
-import { installationLabel, matchPackages, type Installation } from "./model";
-import { Lines, Status, useFolders } from "./SettingsPage";
+import { installationLabel, type Installation } from "./model";
+import { Lines, Status, useFolders, useKeepFocus } from "./SettingsPage";
 
 function report(text: string) {
   const modal = showModal(<ConfirmModal bAlertDialog bAllowFullSize strTitle="Maintenance"><Lines lines={text.split("\n")} /></ConfirmModal>);
@@ -11,10 +11,9 @@ function report(text: string) {
 function unused() {
   void store.unused(rows => {
     if (!rows.length) return report("No unused packages.");
-    const matches = matchPackages(rows, store.snapshot().packages ?? []);
     showModal(<ConfirmModal bDestructiveWarning bAllowFullSize strTitle="Unused packages" strOKButtonText="Remove packages"
       onOK={() => { void store.clean(rows); }}>
-      <Lines lines={rows.map((r, i) => `${matches[i]?.name || r.application} · ${r.branch} · ${installationLabel[r.installation]}`)} />
+      <Lines lines={rows.map(r => `${r.name} · ${r.branch} · ${installationLabel[r.installation]}`)} />
     </ConfirmModal>);
   });
 }
@@ -45,8 +44,11 @@ export function AdvancedTab() {
       strDescription="Flatpak removes invalid files and reinstalls missing ones. This may take several minutes. Keep apps closed."
       strOKButtonText="Repair" onOK={() => { void store.repair(installation, false, report); }} />);
   }
-  return <DialogBody>
-    {!!(busy || error || warning || failures.length) && <DialogControlsSection><Status /></DialogControlsSection>}
+  const root = useKeepFocus(busy);
+  // The status stays above the scrolling part, so progress is visible from every row.
+  return <Focusable ref={root} style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    {!!(busy || error || warning || failures.length) && <div style={{ flexShrink: 0, paddingBottom: 8 }}><Status /></div>}
+    <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}><DialogBody>
     <DialogControlsSection>
       <div className="SettingsDialogSubHeader">Settings</div>
       <ToggleField label="Aggressive package filtering" description="Hide developer, debug, and end-of-life packages."
@@ -89,5 +91,5 @@ export function AdvancedTab() {
         </DialogButton>
       </Field>
     </DialogControlsSection>
-  </DialogBody>;
+  </DialogBody></div></Focusable>;
 }
