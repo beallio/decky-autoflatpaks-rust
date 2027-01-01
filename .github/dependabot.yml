@@ -1,0 +1,42 @@
+# Weekly grouped update PRs. Security updates (repo setting) cover GitHub advisories only; the daily cargo-deny audit catches RustSec-only advisories and yanked crates.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/backend-rust"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # Pinned by git rev with a matching copy of its shim in main.py; update both together by hand.
+      - dependency-name: "decky-plugin"
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # Types must match the React that Steam ships; bump by hand with the runtime.
+      - dependency-name: "@types/react*"
+        update-types: ["version-update:semver-major"]
+    # Majors outside these groups arrive as their own PRs, so they cannot block routine updates.
+    groups:
+      # @decky/api depends on @decky/ui; mixed versions clash on the shared Steam types.
+      decky:
+        patterns: ["@decky/*"]
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns: ["*"]

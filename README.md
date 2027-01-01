@@ -1,103 +1,82 @@
-![Decky store](https://img.shields.io/badge/dynamic/json?color=blue&label=release&url=https://plugins.deckbrew.xyz/plugins?query=AutoFlatpaks&query=%24[:1].versions[0].name) ![Decky Loader](https://img.shields.io/badge/dynamic/json?url=https://plugins.deckbrew.xyz/plugins?query=AutoFlatpaks&query=%24[:1].downloads&label=installs&color=3ea6a3) [<img src="https://img.shields.io/badge/kofi-kofi?logo=kofi&logoColor=ffffff&label=donate">](https://ko-fi.com/jurassicplayer)
-## Decky-AutoFlatpaks Plugin
-A plugin to manage, notify, and automatically update flatpaks on your steamdeck console after an interval of time without DesktopMode. Requires root permissions.
+# AutoFlatpaks (Rust) (Decky Loader Plugin)
 
-## Screenshots
-<details>
-  <summary>Screenshots</summary>
+AutoFlatpaks lets you install, update, and remove Flatpak apps from Steam Settings. You do not need to switch to Desktop Mode. Flatpaks are apps that you usually install from Discover in Desktop Mode.
 
-  ![Main View](./assets/thumbnail.png)
-  ![PackageManager](./assets/thumbnail02.png)
-  ![OptionsMenu](./assets/thumbnail03.png)
-  ![QueueExec01](./assets/thumbnail04.png)
-  ![QueueExec02](./assets/thumbnail05.png)
-  ![PackageHistory](./assets/thumbnail06.png)
-  ![FlatpakInfo](./assets/thumbnail07.png)
-  ![HowTo](./assets/thumbnail08.png)
-  https://streamable.com/j4lh5y
-</details>
+This plugin is a fork of [jurassicplayer/decky-autoflatpaks](https://github.com/jurassicplayer/decky-autoflatpaks).
 
-## Overview
-This plugin provides audible and toast notifications when finding flatpak package updates and allows the user to update them at their leisure or automatically at user-defined intervals. The notifications can be toggled off if completely silent updates are preferred. There is also a relatively all-in-one (wip) flatpak manager for installing, uninstalling, masking, unmasking, and updating flatpaks.
+<p>
+  <img src="assets/settings.png" alt="AutoFlatpaks page in Steam Settings with the update and package buttons" width="48%">
+  <img src="assets/packages.png" alt="Manage Packages page with installed apps and one queued change" width="48%">
+</p>
 
-## Installation
-#### Decky-Loader Store
-1. [Install decky-loader](https://github.com/SteamDeckHomebrew/decky-loader#installation)
-2. Use the built in plugin store to download the AutoFlatpaks plugin
-#### Manual Installation
-For manual installation, you will need to use the terminal a little and a keyboard would be preferred (not required), but it's not a daunting task and hopefully these instructions will be easy enough to follow. Please follow them in order, from top to bottom.
+## Install
 
-1. Start the deck in Gaming Mode
-2. Open Decky-Loader in the QAM
-3. Go to Decky settings
-4. Scroll down the General settings using the D-Pad/Joystick, not touch
-5. On `Manual plugin install` section, keep navigating using the D-Pad/Joystick until the `URL` entry is highlighted
-6. Press A to bring up the virtual keyboard, or use your own keyboard to add the following url:
-   - `https://github.com/jurassicplayer/decky-autoflatpaks/releases/latest/download/decky-autoflatpaks.zip`
-7. Press `Install` and `Confirm`
-8. Go to desktop mode (`Steam` menu => `Power` => `Switch to Desktop`)
-9. Open the start menu
-10. Search and open the application called `Konsole`
-11. Type in the following command
-  - `sudo chown -R deck:deck ~/homebrew/plugins/decky-autoflatpaks`
-12. Press Enter to run the command (it will prompt for your password, which is the same one you used when you installed decky-loader)
-13. Return to Gaming Mode and enjoy \o/
+1. Install [Decky Loader](https://decky.xyz/) if you do not have it.
+2. Uninstall the original AutoFlatpaks first. Press the Quick Access button (`…`). Open Decky (the plug icon). Select the gear icon. Open **Plugins**. Select **Uninstall** next to AutoFlatpaks.
+3. Download `decky-autoflatpaks-rust.zip` from the [latest release](https://github.com/beallio/decky-autoflatpaks-rust/releases/latest) to your Deck. Leave the file zipped.
+4. Open Decky settings. Open **General**. Turn on **Developer mode**. Open **Developer**. Select **Install Plugin from ZIP File**. Choose `decky-autoflatpaks-rust.zip`.
 
-## Usage
-### Quick Access Menu
-- Open package manager, manually check for updates, and manually install all package updates
-- Set the update interval to the desired interval using the arrows
-- Check/Uncheck whether to check for updates on boot and upgrading without user interaction
-- Adjust notifications to your preference: Toast & Sound, Toast Only, Sound Only, or No notifications
-### Package Manager
-#### Browse Page
-- Select a package to bring up a small modal with some extra information.
-- Filter list by text, package type (app/runtime), status (installed, uninstalled, masked, queued, updateable), masked/unmasked, and sort by pressing the Y button and setting the desired options
-- Add all actions (install/uninstall/mask/etc.) to the queue by pressing A on the highlighted intended action button
-- Start performing queued actions by pressing the X button and wait (or do whatever)
-- Use package manager to Mask/Unmask individual packages
-  - Masked packages will NOT be upgraded when automatically upgrading
-- Use package manager to Install/Uninstal/Upgrade individual packages
-  - Masked packages CAN be upgraded manually within the package manager
-#### Logger Page
-- Shows list of recent installations/uninstallations/upgrades
-- This relies on journalctl's entries which by default will erase older entries (conditions unknown)
-- Filtering/Sorting entries probably won't be implemented due to the above journalctl behaviour unless the gap is significant enough
-#### Advanced Page
-- List and remove unused packages
+## Everyday use
 
-## Functionality
-- The default package manager view are all installed apps sorted from A to Z
-- Package updating/queue processing happens in the background, so you can return to gaming or w/e else while it's processing (just don't put the console to sleep)
-- The package masking and filter search are currently VERY naive implementations, this may change in the future
-  - Filter Search filters on exact substring matches within either the application name, id, description, reference, or origin.
-  - Masking features currently don't handle any partial masks, only full reference masks.
-- Packages marked as EoL (end of life) are pre-filtered out and will not show up in the UI
-- Due to how flatpak lists packages, there are a number of duplicate-like application/runtimes
-  - These are usually the same package from different branches and as I have no sane way of filtering them, they are still shown
-  - For app package types, mainly these are `BaseApp` packages and a handful of others
-- Package updates should match what Discover reports (mostly?)
-  - Partial package updates are also considered masked when the parent package is masked (Debug/Locale packages)
+Press the **Steam** button. Open **Settings**. Select **AutoFlatpaks** in the left menu. The plugin page is in Steam Settings, not in the Quick Access menu.
 
-## Ran Into an Issue?
-- In order to properly assess what could potentially be happening, you must be able to reproduce the issue or provide steps for me to attempt reproducing the issue. In the event that you are able to repeatedly reproduce the issue, please follow the following steps and submit the logs so I can fix it for you :D (that's the hope anyways).
-#### Obtaining debugging information
-- Reset your device
-- Ensure that your device and a computer are connected on the same network
-- Go to the Decky settings and enable `Allow Remote CEF Debugging`
-- From the computer, navigate to `http://<steamdeck-ip>:8081` using a google chrome/chromium-based browser
-- On the list of links, click `Steam`
-- Click on the `Console` tab
-- Set the `Log Level` dropdown (to the right of the `Filter` box) to include `Verbose`
-- Reproduce the issue on your device
-- Right click on the log and choose `Save as...` OR make screenshots beginning from the line: `Trying to load AutoFlatpaks`
-- Upload the file/screenshots to a new/relevant [Github issue](https://github.com/jurassicplayer/decky-autoflatpaks/issues)
+### Updates
 
-## Notes
-- All settings changes are instantly applied
-- A full flatpak manager interface probably won't happen (definition dependant)
-- Currently only supports system-installed flatpaks. Adding multiple repositories, local user-installed, or installation locations will not work (for the time being).
+- Select **Check for Updates** to look for new versions.
+- Select **View** next to **Available updates** to see the list.
+- Select **Update All** to install all available updates.
+- By default, the plugin checks for updates every 12 hours and after startup. You can change the interval with the **Days**, **Hours**, and **Minutes** sliders. You can also turn off **Check after startup**.
+- The plugin does not install updates automatically by default. Turn on **Install updates automatically** if you want automatic updates.
+- You can turn **Show notification** and **Play sound** on or off separately.
 
-## Thanks
-- All of the decky-loader devs
-- All the other plugin devs
+### Manage Packages
+
+Select **Manage Packages** to open the package list. It has four tabs: **Browse**, **History**, **Advanced**, and **About**.
+
+- **Browse** shows only installed apps at first.
+- Press **Y** or select **Filters** to open **Filters**. Set **Status** to **Not installed** to find new apps.
+- Select a package to see its details.
+- Select an action icon on a row to add a change to the queue. Select the icon again to remove it from the queue.
+- Changes stay in the queue until you start them. Press **X** or select **Apply** to run the queued changes.
+- You can hold updates for an app to keep its current version. Release the hold when you want updates again.
+- **History** shows recent Flatpak changes.
+- **Advanced** lets you hide developer and end-of-life packages, move app data between drives, remove unused packages, and check or repair an installation.
+- **About** shows short help notes and credits.
+
+### All users or only this user
+
+In **Settings** > **AutoFlatpaks**, open **Install new apps for** under **New apps**.
+
+- **All users (system)** installs new apps for everyone on the Deck. This is the default.
+- **Only this user** installs new apps for your Deck user account only. Switching Steam accounts does not change your Deck user account.
+- Changing this setting affects new installs only. It does not move apps that you already installed.
+
+### App data location
+
+In **Settings** > **AutoFlatpaks**, use **Default app data location** to choose where new apps store their settings and saves. Changing this setting does not move existing app data.
+
+To move existing app data to another drive, open **Manage Packages** > **Advanced**. Close all running Flatpak apps. Choose a **Source** and a **Destination**. Select **Migrate**.
+
+If you store app data on a second drive, keep that drive connected while you use those apps. Move the app data back to home before you remove the drive or uninstall the plugin.
+
+## Limits
+
+- For apps installed for all users, SteamOS does not let the plugin hold or release updates, or run a repair. The plugin shows an error instead of asking for a password.
+- Installing, updating, and uninstalling need no password for either installation type.
+- Holding updates, releasing updates, and repairing work for apps installed for only this user.
+- Checking an installation without making changes (**Check** in **Advanced**) works for both installation types.
+- Do not let the Deck sleep, restart Steam, or switch to Desktop Mode while a change is in progress. Wait until the change finishes.
+
+## Troubleshooting
+
+- **Missing AutoFlatpaks page:** Open Steam **Settings**. Look for **AutoFlatpaks** in the left menu. It is not in the Quick Access menu. Restart Steam if the page still does not appear.
+- **Update check fails:** Check your internet connection. Then try again.
+- **Permission error:** Check if the app is installed for all users. Holding updates, releasing updates, and repairing do not work for apps installed for all users. If a different change fails with this error, go back to Gaming Mode and try again.
+- **Cannot move app data or repair:** Close all running Flatpak apps. Then try again.
+- **Still stuck:** Open an issue on [GitHub](https://github.com/beallio/decky-autoflatpaks-rust/issues). Include the error message and what you tried to do.
+
+## Credits
+
+[Jurassicplayer](https://github.com/jurassicplayer/decky-autoflatpaks) created the original AutoFlatpaks plugin. [beallio](https://github.com/beallio) maintains this fork.
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) for developer documentation.
