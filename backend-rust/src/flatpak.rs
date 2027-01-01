@@ -40,7 +40,7 @@ impl Output {
             .rev()
             .map(str::trim)
             .find(|s| !s.is_empty())
-            .map(str::to_owned)
+            .map(|s| s.strip_prefix("error: ").unwrap_or(s).to_owned())
             .unwrap_or_else(|| match self.code {
                 Some(code) => format!("Command exited with status {code}"),
                 None => "Command was interrupted".into(),

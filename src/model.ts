@@ -66,6 +66,7 @@ export interface Filters {
 }
 export const defaults: Filters = { search: "", type: "app", status: "installed", mask: "all", sort: "a2z" };
 
+const collator = new Intl.Collator(undefined, { sensitivity: "base" });
 export function browse(packages: Package[], f: Filters, aggressive: boolean, queued: Set<string>, target: Installation) {
   const search = f.search.toLowerCase();
   return packages.filter(p => {
@@ -74,13 +75,14 @@ export function browse(packages: Package[], f: Filters, aggressive: boolean, que
         f.status === "updateable" && !p.updateable || f.status === "queued" && !queued.has(packageKey(p, target))) return false;
     if (f.mask !== "all" && (p.masked || p.parent_masked) !== (f.mask === "masked")) return false;
     if (aggressive && (p.eol !== null || /\.(BaseApp|BaseExtension|Debug|Sources)/.test(p.application))) return false;
-    return !search || [p.name, p.description, p.ref, p.origin].some(s => s.toLowerCase().includes(search));
+    return !search || p.name.toLowerCase().includes(search) || p.description.toLowerCase().includes(search) ||
+      p.ref.toLowerCase().includes(search) || p.origin.toLowerCase().includes(search);
   }).sort((a, b) => {
     switch (f.sort) {
       case "largest": return packageSize(b) - packageSize(a);
       case "smallest": return packageSize(a) - packageSize(b);
-      case "z2a": return b.name.localeCompare(a.name);
-      case "a2z": return a.name.localeCompare(b.name);
+      case "z2a": return collator.compare(b.name, a.name);
+      case "a2z": return collator.compare(a.name, b.name);
     }
   });
 }
@@ -106,6 +108,14 @@ export function matchPackages(rows: (Update | Unused)[], packages: Package[]) {
 interface Interval { days: number; hours: number; minutes: number }
 export function splitInterval(total: number): Interval {
   return { days: Math.floor(total / 1440), hours: Math.floor(total / 60) % 24, minutes: total % 60 };
+}
+export function intervalText(interval: Interval) {
+  return Object.entries(interval).filter(([, n]) => n > 0)
+    .map(([unit, n]) => `${n} ${n === 1 ? unit.slice(0, -1) : unit}`).join(" ");
+}
+export function completionText(total: number, failed: number) {
+  if (failed) return `${total - failed} of ${total} changes completed, ${failed} failed`;
+  return total === 1 ? "1 change completed" : `All ${total} changes completed`;
 }
 export function joinInterval({ days, hours, minutes }: Interval) {
   return Math.max(5, days * 1440 + hours * 60 + minutes);

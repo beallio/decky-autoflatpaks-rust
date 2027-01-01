@@ -9,6 +9,8 @@
 | `main.py` | Unmodified SDK shim. The Python loader imports it to start and relay calls to `bin/backend`. The Rust loader starts `bin/backend` directly. |
 | `scripts/package.sh` | Packages the frontend, static backend, shim, manifests, README and license in `out/decky-autoflatpaks-rust.zip`. |
 
+[docs/parity.md](docs/parity.md) compares the features with the original plugin and records the device tests. [docs/ui-review/](docs/ui-review/status.md) holds the UI review and its fix plan.
+
 ## Tools and quality gates
 
 Use Node 24, pnpm 10.33.0, rustup, `readelf` and `zip` on Linux. `rust-toolchain.toml` selects Rust 1.98.1, Clippy, rustfmt and the `x86_64-unknown-linux-musl` target.

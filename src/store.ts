@@ -1,6 +1,6 @@
 import type { Rpc } from "./api";
 import {
-  due, installationLabel, labels, matchPackages, message, packageKey, updatesLabel, updatingLabel,
+  completionText, due, installationLabel, labels, matchPackages, message, packageKey, updatesLabel, updatingLabel,
   type Action, type Installation, type Operation, type Package, type Settings, type Unused, type Update
 } from "./model";
 
@@ -17,6 +17,7 @@ interface ManualJob extends Job {
 interface State {
   settings: Settings | null;
   busy: string;
+  progress: { current: number; total: number } | null;
   error: string;
   warning: string;
   packages: Package[] | null;
@@ -27,7 +28,7 @@ interface State {
 }
 export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Settings, "showToast" | "playSound">) => void) {
   let state: State = {
-    settings: null, busy: "", error: "", warning: "", packages: null, updates: null, queue: [], failures: [], completed: 0
+    settings: null, busy: "", progress: null, error: "", warning: "", packages: null, updates: null, queue: [], failures: [], completed: 0
   };
   const subscribers = new Set<() => void>();
   function patch(change: Partial<State>) {
@@ -108,7 +109,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
     patch({ failures: [] });
     try {
       for (const [i, job] of jobs.entries()) {
-        patch({ busy: `Working ${i + 1} of ${jobs.length}: ${job.label}` });
+        patch({ busy: `Working ${i + 1} of ${jobs.length}: ${job.label}`, progress: { current: i + 1, total: jobs.length } });
         try {
           const result = await job.run();
           if (!result.ok) failures.push(`${job.label}: ${result.message}`);
@@ -117,8 +118,8 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
         }
       }
     } finally {
-      patch({ failures, completed: state.completed + 1, ...(manual && { queue: [] }) });
-      toast(`${jobs.length - failures.length}/${jobs.length} packages modified`);
+      patch({ failures, progress: null, completed: state.completed + 1, ...(manual && { queue: [] }) });
+      toast(completionText(jobs.length, failures.length));
       await reload();
     }
   }
@@ -135,7 +136,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
     }
     const name = `${p.name} (${installationLabel[installation]} · ${p.ref})`;
     const job: ManualJob = {
-      action, name, id, key, label: `${labels[action]} ${p.application} (${installationLabel[installation]})`,
+      action, name, id, key, label: `${labels[action]} ${p.name} (${installationLabel[installation]})`,
       async run() {
         switch (action) {
           case "install": return api.install(p.ref, p.kind, p.origin, installation, state.settings!.appDataLocation);
@@ -159,7 +160,9 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
   }
   async function batch(rows: (Update | Unused)[]) {
     if (!rows.length) return;
-    const matches = matchPackages(rows, state.packages ?? await catalog());
+    let matches = matchPackages(rows, state.packages ?? []);
+    // Another program, such as Discover, can change packages after the last load.
+    if (matches.includes(undefined)) matches = matchPackages(rows, await catalog());
     await process(rows.map((row, index) => {
       const { application, installation, branch } = row;
       const p = matches[index];
@@ -167,7 +170,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
       const action = remove ? "uninstall" : "update";
       return {
         key: `${action}:${installation}:${p?.kind}:${p?.ref ?? `${application}/${branch}`}`,
-        label: `${labels[action]} ${application} (${installationLabel[installation]})`,
+        label: `${labels[action]} ${p?.name || application} (${installationLabel[installation]})`,
         async run() {
           if (remove) {
             if (!p) throw new Error("Could not identify a unique installed package.");
@@ -183,7 +186,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
   let startup = true;
   let retryAt = 0;
   function check(mode: "manual" | "all" | "scheduled") {
-    return run("Checking", async () => {
+    return run(mode === "all" ? "Updating packages" : "Checking", async () => {
       const updates = await transactions();
       const n = updates.length;
       if (mode !== "manual") {
@@ -242,7 +245,7 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
     }, report);
   }
   function repair(installation: Installation, dryRun: boolean, report: (text: string) => void) {
-    return maintenance("Repairing", async () => {
+    return maintenance(dryRun ? "Checking installation" : "Repairing", async () => {
       const result = await api.repair(installation, dryRun);
       if (!result.ok) throw new Error(result.message);
       report(result.message || "Done");
@@ -266,6 +269,8 @@ export function createStore(api: Rpc, notify: (body: string, prefs: Pick<Setting
       return () => { subscribers.delete(update); };
     },
     start, tick, loadSettings, save, toggle, apply, check, unused, clean, repair, migrate,
+    clearFailures: () => patch({ failures: [] }),
+    clearError: (error: string) => { if (state.error === error) patch({ error: "" }); },
     prepare: (confirm: () => void, report: (text: string) => void) => maintenance("Checking running apps", confirm, report),
     refresh: () => run("Loading packages", reload)
   };

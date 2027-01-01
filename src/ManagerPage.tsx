@@ -9,13 +9,13 @@ import { defaults } from "./model";
 export function ManagerPage() {
   const [tab, setTab] = useState("browse");
   const [filters, setFilters] = useState(defaults);
-  const page = { height: "100%", overflowY: "auto", padding: "0 4vw 16px", boxSizing: "border-box" } as const;
-  return <Focusable style={{ width: "100%", height: "100%", paddingTop: 40, boxSizing: "border-box" }}>
+  const page = { height: "100%", overflow: "hidden", padding: "0 4vw", boxSizing: "border-box" } as const;
+  return <Focusable style={{ width: "100%", height: "100%", paddingTop: "var(--basicui-header-height, 40px)", boxSizing: "border-box" }}>
     <Tabs activeTab={tab} onShowTab={setTab} autoFocusContents tabs={[
       { id: "browse", title: "Browse", content: <div style={page}><BrowseTab value={filters} change={setFilters} /></div> },
-      { id: "logger", title: "Logger", content: <div style={page}><HistoryTab /></div> },
-      { id: "advanced", title: "Advanced", content: <div style={page}><AdvancedTab /></div> },
-      { id: "about", title: "About", content: <div style={page}><AboutTab /></div> }
+      { id: "history", title: "History", content: <div style={page}><HistoryTab /></div> },
+      { id: "advanced", title: "Advanced", content: <AdvancedTab /> },
+      { id: "about", title: "About", content: <AboutTab /> }
     ]} />
   </Focusable>;
 }

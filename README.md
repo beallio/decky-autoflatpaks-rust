@@ -2,6 +2,11 @@
 
 AutoFlatpaks lets you install, remove and update Flatpak apps from Steam Settings without switching to Desktop Mode. It is a fork of [jurassicplayer/decky-autoflatpaks](https://github.com/jurassicplayer/decky-autoflatpaks) with the backend rewritten in Rust. It runs as your regular user, **not as root**.
 
+<p>
+  <img src="assets/settings.png" alt="AutoFlatpaks page in Steam Settings with the update and package buttons" width="48%">
+  <img src="assets/packages.png" alt="Manage Packages page with installed apps and one queued change" width="48%">
+</p>
+
 ## Install
 
 1. Install [Decky Loader](https://decky.xyz/) if you don't already have it.

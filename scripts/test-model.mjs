@@ -8,7 +8,7 @@ const bundle = await build({
   stdin: { contents: 'export * from "./src/model"; export * from "./src/store";', resolveDir: fileURLToPath(new URL("../", import.meta.url)) },
   bundle: true, write: false, format: "esm", platform: "neutral", target: "es2020"
 });
-const { browse, defaults, packageKey, splitInterval, joinInterval, due, updatesLabel, updatingLabel, matchPackages, createStore } =
+const { browse, defaults, packageKey, splitInterval, joinInterval, intervalText, completionText, due, updatesLabel, updatingLabel, matchPackages, createStore } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
 
 function pkg(name, extra = {}) {
@@ -60,6 +60,17 @@ test("interval respects a five-minute minimum and day boundaries", () => {
   assert.equal(joinInterval(splitInterval(0)), 5);
   for (const minutes of [5, 55, 60, 720, 1440, 44635]) assert.equal(joinInterval(splitInterval(minutes)), minutes);
 });
+test("interval text drops empty units and uses natural plurals", () => {
+  assert.equal(intervalText(splitInterval(720)), "12 hours");
+  assert.equal(intervalText(splitInterval(1505)), "1 day 1 hour 5 minutes");
+  assert.equal(intervalText(splitInterval(1445)), "1 day 5 minutes");
+});
+test("completion text distinguishes success, partial and total failure", () => {
+  assert.equal(completionText(1, 0), "1 change completed");
+  assert.equal(completionText(2, 0), "All 2 changes completed");
+  assert.equal(completionText(3, 1), "2 of 3 changes completed, 1 failed");
+  assert.equal(completionText(1, 1), "0 of 1 changes completed, 1 failed");
+});
 const settings = { updateInterval: 5, lastCheckTimestamp: 100, installLocation: "user", checkOnBootEnabled: true };
 test("startup, elapsed time and the retry deadline", () => {
   assert.equal(due(settings, 100, true, 0), true);
@@ -108,10 +119,27 @@ test("a refusal and a thrown RPC do not block later jobs or leave stale buttons"
   store.toggle("install", c);
   await store.apply();
   assert.deepEqual(calls, [a.ref, b.ref, c.ref]);
-  assert.deepEqual(toasts, ["1/3 packages modified"]);
-  assert.deepEqual(store.snapshot().failures, ["Hold org.A (User): Configure not allowed for user", "Uninstall org.B (User): Lost connection"]);
+  assert.deepEqual(toasts, ["1 of 3 changes completed, 2 failed"]);
+  assert.deepEqual(store.snapshot().failures, ["Hold A (User): Configure not allowed for user", "Uninstall B (User): Lost connection"]);
+  store.clearFailures();
+  assert.deepEqual(store.snapshot().failures, []);
   assert.equal(store.snapshot().busy, "");
   assert.deepEqual(store.snapshot().queue, []);
+});
+test("progress advances even after a failed change and clears on completion", async () => {
+  const seen = [];
+  const { store } = await fixture({
+    mask: async () => {
+      seen.push(store.snapshot().progress);
+      if (seen.length === 1) throw new Error("Disconnected");
+      return ok;
+    }
+  });
+  store.toggle("mask", a);
+  store.toggle("mask", b);
+  await store.apply();
+  assert.deepEqual(seen, [{ current: 1, total: 2 }, { current: 2, total: 2 }]);
+  assert.equal(store.snapshot().progress, null);
 });
 test("Update All and cleanup keep the manual queue and use scoped operations", async () => {
   const calls = [];
@@ -125,6 +153,19 @@ test("Update All and cleanup keep the manual queue and use scoped operations", a
   await store.clean([b]);
   assert.equal(store.snapshot().queue, manual);
   assert.deepEqual(calls, [[a.application, a.arch, a.branch, a.origin, "user", false], [b.ref, b.kind, "user", true]]);
+});
+test("cleanup finds a package that another program installed after the last load", async () => {
+  const calls = [];
+  let installed = [a];
+  const { store } = await fixture({
+    packages: async () => ({ packages: installed }), unused: async () => [b],
+    uninstall: async (...args) => { calls.push(args); return ok; }
+  });
+  await store.refresh();
+  installed = [a, b];
+  await store.clean([b]);
+  assert.deepEqual(calls, [[b.ref, b.kind, "user", true]]);
+  assert.deepEqual(store.snapshot().failures, []);
 });
 test("the queue distinguishes installation and kind, and an update preserves a newly applied hold", async () => {
   const masks = [];

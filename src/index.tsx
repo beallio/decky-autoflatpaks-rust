@@ -1,6 +1,6 @@
 import { definePlugin, routerHook } from "@decky/api";
 import { ErrorBoundary } from "@decky/ui";
-import { FaBoxOpen } from "react-icons/fa";
+import { FaCubes } from "react-icons/fa";
 import { store } from "./api";
 import { ManagerPage } from "./ManagerPage";
 import { installNativeSettings } from "./nativeSettings";
@@ -12,14 +12,14 @@ export default definePlugin(() => {
     title: "AutoFlatpaks",
     route: "/settings/autoflatpaks",
     visible: true,
-    icon: <FaBoxOpen />,
+    icon: <FaCubes />,
     content: <ErrorBoundary><SettingsPage /></ErrorBoundary>
   });
   if (!dispose) console.error("AutoFlatpaks: this Steam or Decky Loader version cannot show the Settings page.");
   const stop = store.start();
   return {
     name: "AutoFlatpaks (Rust)",
-    icon: <FaBoxOpen />,
+    icon: <FaCubes />,
     onDismount() {
       stop();
       if (dispose) dispose();
