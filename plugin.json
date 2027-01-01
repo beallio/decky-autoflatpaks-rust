@@ -1,10 +1,15 @@
 {
-  "name": "AutoFlatpaks",
-  "author": "jurassicplayer",
-  "flags": ["root"],
+  "name": "AutoFlatpaks (Rust)",
+  "author": "beallio (original by Jurassicplayer)",
+  "api_version": 1,
+  "flags": [],
+  "backend": "bin/backend",
   "publish": {
-    "tags": ["flatpak", "package-management", "utility", "update", "root"],
-    "description": "A plugin to manage, notify, and automatically update flatpaks on your steamdeck console",
-    "image": "https://github.com/jurassicplayer/decky-autoflatpaks/raw/main/assets/thumbnail.png"
+    "tags": [
+      "flatpak",
+      "update",
+      "manager"
+    ],
+    "description": "Manage Flatpak apps and automatic updates from Steam Settings. Uninstall the original AutoFlatpaks first."
   }
 }

@@ -1,0 +1,28 @@
+[package]
+name = "autoflatpaks-backend"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "backend"
+path = "src/main.rs"
+
+[dependencies]
+decky-plugin = { version = "0.1.0", git = "https://github.com/beallio/decky-loader", rev = "58072a72566942368897f88485f0c61cf4afd213" }
+log = "0.4"
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = { version = "3", default-features = false }
+tokio = { version = "1", features = ["process", "macros", "rt", "sync", "io-util"] }
+
+# Local SDK work: build against a sibling decky-loader checkout instead of the pinned rev.
+# [patch."https://github.com/beallio/decky-loader"]
+# decky-plugin = { path = "../../decky-loader/backend-rust/decky-plugin" }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

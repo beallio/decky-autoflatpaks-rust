@@ -1,298 +1,288 @@
-import logging
-import asyncio, json, os, re, shutil
-from typing import Callable
+# SPDX-License-Identifier: 0BSD
+"""Runs a native plugin backend on the upstream Python Decky Loader.
 
-from settings import SettingsManager # type: ignore
-from helpers import get_user_id # type: ignore
+Copy this file next to plugin.json as main.py, and set "api_version": 1 and
+"backend" in plugin.json. The Rust fork of Decky Loader starts the backend
+itself and ignores this file. The upstream loader imports this file; it starts
+the same backend and relays frontend calls and events over the native worker
+protocol (newline-delimited JSON on DECKY_PLUGIN_SOCKET).
+"""
 
-# Setup environment variables
-deckyUserHome = os.environ["DECKY_USER_HOME"]
-deckyHomeDir = os.environ["DECKY_HOME"]
-settingsDir = os.environ["DECKY_PLUGIN_SETTINGS_DIR"]
-loggingDir = os.environ["DECKY_PLUGIN_LOG_DIR"]
-defaultAppDataDirectory = os.path.join(deckyUserHome, '.var', 'app')
-XDG_RUNTIME_DIR = os.path.join(os.path.abspath(os.sep), 'run', 'user', str(get_user_id()))
+import asyncio
+import ctypes
+import hashlib
+import itertools
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
 
-# Setup backend logger
-logging.basicConfig(filename=os.path.join(loggingDir, 'backend.log'),
-                    format='[AutoFlatpaks] %(asctime)s %(levelname)s %(message)s',
-                    filemode='w+',
-                    force=True)
-logger=logging.getLogger()
-logger.setLevel(logging.INFO) # can be changed to logging.DEBUG for debugging issues
+import decky
 
-# Setup decky-loader SettingsManager
-logger.info(f'Settings path: {settingsDir}')
-settings = SettingsManager(name="settings", settings_directory=settingsDir)
-settings.read()
+# Upstream sends SIGKILL to the worker 5 s after it asks it to stop; unload and
+# uninstall must both finish before that.
+STOP_SECONDS = 4.5
+PR_SET_PDEATHSIG = 1
+_prctl = ctypes.CDLL(None, use_errno=True).prctl
+_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None)  # glibc only
+TRIM_LINE_BYTES = 1024 * 1024
+TRIM_DELAY_SECONDS = 1.0
 
-parentPackageOverrides = {
-    'org.DolphinEmu.dolphin_emu' : 'org.DolphinEmu.dolphin-emu'
-}
 
-class helpers:
-    @staticmethod
-    def recursiveChown(path, user, group):
-        for dirpath, dirnames, filenames in os.walk(path):
-            shutil.chown(dirpath, user, group)
-            for filename in filenames:
-                shutil.chown(os.path.join(dirpath, filename), user, group)
-    @staticmethod
-    def singleSubPathChown(pathStart, pathEnd, user, group):
-        logging.info(f'singleSubPathChown: {pathStart} {pathEnd} {user} {group}')
-        currentHead = pathEnd
-        pathTokens = []
-        while currentHead != pathStart and len(currentHead) > len(pathStart):
-            head, tail = os.path.split(currentHead)
-            pathTokens.insert(0, tail)
-            currentHead = head
-        for token in pathTokens:
-            dirpath = os.path.join(currentHead, token)
-            shutil.chown(dirpath, user, group)
-            currentHead = dirpath
+def _park_at_socket_eof():
+    # Upstream's worker reads its loader socket in a loop that never yields at
+    # EOF. When the loader closes the socket before the worker handles SIGTERM,
+    # the worker spins until SIGKILL and _unload/_uninstall never run
+    # (SteamDeckHomebrew/decky-loader#975). Wait forever at EOF instead.
+    # shortcut: patches an upstream internal; drop once upstream ships #972.
+    module = sys.modules.get("decky_loader.localplatform.localsocket")
+    socket = getattr(module, "UnixSocket", None)
+    read = getattr(socket, "_read_single_line", None)
+    if read is None or getattr(read, "parks_at_eof", False):
+        return
 
-class CLIPostProcessor:
-    @staticmethod
-    def getUpdatePackageList(item, kwargs):
-        if item.get('download_size'): item['download_size'] = item['download_size'].replace(u"\u00A0", " ").replace("?", " ")
-        item['partial'] = True if item['partial'] else False
-        return item
-    @staticmethod
-    def getMaskList(item, kwargs):
-        if item.get('mask'): return item['mask']
-    @staticmethod
-    def getPackageHistory(item, kwargs):
-        if item.get('entry'): return json.loads(item['entry'])
-    @staticmethod
-    def getLocalPackageList(item, kwargs):
-        if kwargs.get('packageType'): item['packagetype'] = kwargs['packageType']
-        return CLIPostProcessor.pullPackageListPostProcess(item, kwargs)
-    @staticmethod
-    def getRemotePackageList(item, kwargs):
-        reference = item['ref'].split('/',1)
-        item['ref'] = reference[1]
-        item['packagetype'] = reference[0]
-        return CLIPostProcessor.pullPackageListPostProcess(item, kwargs)
-    @staticmethod
-    def pullPackageListPostProcess(item, kwargs):
-        if not item['description']: item['description'] = item['application']
-        if item.get('installed_size'): item['installed_size'] = item['installed_size'].replace(u"\u00A0", " ").replace("?", " ")
-        if item.get('download_size'): item['download_size'] = item['download_size'].replace(u"\u00A0", " ").replace("?", " ")
-        if item.get('application') and (item['application'].endswith('.Debug') or item['application'].endswith('.Locale') or item['application'].endswith('.Sources')):
-            childPackage = item['application'].rsplit('.', 1)[0]
-            item['parent'] = '{}/{}/{}'.format(childPackage, item['arch'], item['branch'])
-            # Parent package overrides for the oddballs that don't have the same package name between the two
-            if childPackage in parentPackageOverrides: item['parent'] = '{}/{}/{}'.format(parentPackageOverrides[childPackage], item['arch'], item['branch'])
-        return item
+    async def read_or_park(self, reader):
+        line = await read(self, reader)
+        if not line and reader.at_eof():
+            await asyncio.get_running_loop().create_future()
+        return line
+
+    read_or_park.parks_at_eof = True
+    socket._read_single_line = read_or_park
+
+
+_park_at_socket_eof()
+
+
+def _backend_path():
+    with open(os.path.join(decky.DECKY_PLUGIN_DIR, "plugin.json")) as file:
+        backend = json.load(file).get("backend")
+    if not isinstance(backend, str) or not backend or os.path.isabs(backend):
+        raise RuntimeError("plugin.json has no relative backend path")
+    plugin = os.path.realpath(decky.DECKY_PLUGIN_DIR)
+    path = os.path.realpath(os.path.join(plugin, backend))
+    if os.path.commonpath([plugin, path]) != plugin or not os.access(path, os.X_OK):
+        raise RuntimeError(f"backend {backend!r} is not an executable inside the plugin")
+    return path
+
+
+def _digest(file):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: file.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.digest()
+
+
+def _stage():
+    # A separate executable avoids ETXTBSY when upstream extracts an update
+    # over the live plugin folder. Rename also works while the old copy runs.
+    source = _backend_path()
+    os.makedirs(decky.DECKY_PLUGIN_RUNTIME_DIR, exist_ok=True)
+    copy = _copy_path()
+    with open(source, "rb") as packaged:
+        existing_digest = None
+        try:
+            if (
+                not os.path.islink(copy)
+                and os.path.isfile(copy)
+                and os.access(copy, os.X_OK)
+                and not os.path.samefile(source, copy)
+            ):
+                with open(copy, "rb") as existing:
+                    existing_digest = _digest(existing)
+        except OSError:
+            pass
+        if existing_digest is not None:
+            if _digest(packaged) == existing_digest:
+                return copy
+            packaged.seek(0)
+        fd, staged = tempfile.mkstemp(dir=decky.DECKY_PLUGIN_RUNTIME_DIR)
+        try:
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(packaged, target)
+            os.chmod(staged, 0o700)
+            os.replace(staged, copy)
+        except BaseException:
+            os.unlink(staged)
+            raise
+    return copy
+
+
+def _start(env):
+    worker = os.getpid()
+
+    def die_with_worker():
+        # Last resort if the worker is killed. SIGKILL, because the SDK handles
+        # only the first SIGTERM and then waits for its hooks without a limit.
+        if _prctl(PR_SET_PDEATHSIG, signal.SIGKILL) != 0 or os.getppid() != worker:
+            os._exit(1)
+
+    return subprocess.Popen(
+        [_stage()], env={**os.environ, **env}, preexec_fn=die_with_worker
+    )
+
+
+def _copy_path():
+    return os.path.join(decky.DECKY_PLUGIN_RUNTIME_DIR, ".decky-native-backend")
+
+
+def _wait(process, deadline):
+    # Blocks the event loop on purpose. When upstream closes the plugin socket
+    # during stop, its listener spins on EOF without yielding, so an _unload
+    # that awaits never resumes and the worker is killed after 5 s.
+    try:
+        process.wait(max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        decky.logger.warning("Backend did not stop in time; killing it")
+        process.kill()
+        process.wait()
+
 
 class Plugin:
-    async def settings_read(self):
-        output = settings.read()
-        return {'output': output, 'returncode': 0, 'stdout': '', 'stderr': ''}
-    async def settings_commit(self):
-        output = settings.commit()
-        return {'output': output, 'returncode': 0, 'stdout': '', 'stderr': ''}
-    async def settings_getSetting(self, key: str, defaults):
-        output = settings.getSetting(key, defaults)
-        return {'output': output, 'returncode': 0, 'stdout': '', 'stderr': ''}
-    async def settings_setSetting(self, key: str, value):
-        output = settings.setSetting(key, value)
-        return {'output': output, 'returncode': 0, 'stdout': '', 'stderr': ''}
-    async def pyexec_subprocess(self, cmd:str, input:str=''):
-        logging.info(f'Calling python subprocess: "{cmd}"')
-        runtimeDir = os.environ.get("XDG_RUNTIME_DIR")
-        if not runtimeDir: runtimeDir = XDG_RUNTIME_DIR
-        proc = await asyncio.create_subprocess_shell(cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            stdin=asyncio.subprocess.PIPE,
-            env={"XDG_RUNTIME_DIR": runtimeDir})
-        stdout, stderr = await proc.communicate(input.encode())
-        stdout = stdout.decode()
-        stderr = stderr.decode()
-        logging.info(f'Returncode: {proc.returncode}\nSTDOUT: {stdout[:300]}\nSTDERR: {stderr[:300]}')
-        return {'returncode': proc.returncode, 'stdout': stdout, 'stderr': stderr}
+    def __init__(self):
+        self._process = None
+        self._writer = None
+        self._directory = None
+        self._ready = asyncio.Event()
+        self._error = None
+        self._pending = {}
+        self._ids = itertools.count()
+        self._deadline = None
+        self._trim = None
+        self._trim_armed = False
 
-    async def digestCLIOutput(self, cmd: str, regex: str, linePostProcess: Callable|None = None, **kwargs):
-        logging.info(f'Digest CLI output: {cmd}')
-        proc = await self.pyexec_subprocess(self, cmd) # type: ignore
-        proc.update({'output': ''})
+    def __getattr__(self, name):
+        # Upstream finds frontend methods with getattr; hooks start with "_".
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        async def call(*args):
+            return await self._call(name, list(args))
+
+        return call
+
+    async def _call(self, method, args):
+        await self._ready.wait()
+        if self._error is not None:
+            raise RuntimeError(self._error)
+        self._postpone_trim()
+        key = str(next(self._ids))
+        reply = asyncio.get_running_loop().create_future()
+        self._pending[key] = reply
+        message = {"type": 0, "method": method, "id": key, "args": args}
         try:
-            lines = proc['stdout'].split('\n')
-            matchList = []
-            for line in lines:
-                regexMatch = re.match(regex, line)
-                if not regexMatch:
-                    if line: logging.info(f'Failed to parse: "{line}"')
-                    continue
-                dictMatch = regexMatch.groupdict()
-                if linePostProcess: dictMatch = linePostProcess(dictMatch, kwargs)
-                matchList.append(dictMatch)
-            proc.update({'output': matchList})
-        except Exception as e:
-            logging.info(f'Failed to digest CLI output: {e}')
-        return proc
+            self._writer.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+            await self._writer.drain()
+            return await reply
+        finally:
+            self._pending.pop(key, None)
 
-    async def getSpaceRemaining(self):
-        logging.info('Received request for space remaining')
-        return await self.pyexec_subprocess(self, 'df -P {}'.format(os.path.join(deckyUserHome,'.var','app'))) # type: ignore
+    async def _main(self):
+        try:
+            self._directory = tempfile.mkdtemp(prefix="decky-native-")
+            socket = os.path.join(self._directory, "backend.sock")
+            self._process = _start({"DECKY_PLUGIN_SOCKET": socket})
+            # The backend listens only after its migration hook.
+            while True:
+                if self._process.poll() is not None:
+                    raise RuntimeError(f"backend exited with {self._process.returncode}")
+                try:
+                    # No line cap: a whole reply is one line, and plugin data can be large.
+                    reader, self._writer = await asyncio.open_unix_connection(
+                        socket, limit=sys.maxsize
+                    )
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    await asyncio.sleep(0.05)
+        except Exception as error:
+            decky.logger.error(f"Could not start the native backend: {error}")
+            self._fail(f"native backend did not start: {error}")
+            return
+        self._ready.set()
+        await self._relay(reader)
 
-    async def getPackageHistory(self):
-        logging.info('Received request for package history')
-        # Returns json objects with most recent on top
-        cmd = 'journalctl $(which flatpak) -t flatpak -o json -r --output-fields=MESSAGE'
-        regex = r'(?P<entry>.+)$'
-        proc = await self.digestCLIOutput(self, cmd, regex, CLIPostProcessor.getPackageHistory) # type: ignore
-        return proc
-    async def getUnusedPackageList(self):
-        logging.info('Received request for list of unused packages')
-        cmd = 'flatpak remove --unused'
-        regex = r'(?:|\s)(?:\d+.)\s+(?P<application>[^\s,]+?)\s+(?P<branch>.*?)\s+(?P<op>i|u|r)'
-        proc = await self.digestCLIOutput(self, cmd, regex) # type: ignore
-        return proc
-    async def getRunningPackageList(self):
-        logging.info('Received request for list of running packages')
-        cmd = 'flatpak ps --columns=instance:f,application:f,arch:f,branch:f,commit:f,runtime:f,pid:f,runtime-branch:f,child-pid:f,active:f,runtime-commit:f,background:f'
-        regex = r'(?P<instance>\d+)\s+(?P<application>\S+)\s+(?P<arch>(x86_64|i386|aarch64|arm))\s+(?P<branch>.*?)\s+(?P<commit>[aA-fF0-9]{12})\s+(?P<runtime>.*?)\s+(?P<pid>\d+)\s+(?P<runtime_branch>.*?)\s+(?P<child_pid>\d+)\s+(?P<active>.*?)\s+(?P<runtime_commit>[aA-fF0-9]{12})\s+(?P<background>.*?)$'
-        proc = await self.digestCLIOutput(self, cmd, regex) # type: ignore
-        return proc
-    async def getUpdatePackageList(self):
-        logging.info('Received request for list of available updates')
-        cmd = 'flatpak update --no-deps'
-        regex = r'(|\s)(?:\d+.)\s+(?P<application>[^\s,]+?)\s+(?P<branch>.*?)\s+(?P<op>i|u|r)\s+(?P<remote>[^\s]+?)\s+<\s+(?P<download_size>((\d+(\.\d+)?)|(\.\d+)).(bytes|kB|MB|GB|TB|PB))(\s\((?P<partial>partial)\)|)'
-        proc = await self.digestCLIOutput(self, cmd, regex, CLIPostProcessor.getUpdatePackageList) # type: ignore
-        return proc
-    async def getMaskList(self):
-        logging.info('Received request for list of masks')
-        cmd = 'flatpak mask'
-        regex = r'\s+(?P<mask>.+)$'
-        proc = await self.digestCLIOutput(self, cmd, regex, CLIPostProcessor.getMaskList) # type: ignore
-        return proc
-    async def getRemotePackageList(self, updateOnly = False):
-        logging.info('Received request for list of remote packages')
-        cmd = 'flatpak remote-ls --columns=name:f,installed-size:f,description:f,download-size:f,version:f,commit:f,branch:f,ref:f,origin:f,application:f,runtime:f,arch:f,options:f -a'
-        if updateOnly: cmd += ' --updates'
-        regex = r'(?P<name>.*?)\s+(?P<installed_size>((\d+(\.\d+)?)|(\.\d+)).(bytes|kB|MB|GB))\s+(?P<description>.*)\s+(?P<download_size>((\d+(\.\d+)?)|(\.\d+)).(bytes|kB|MB|GB))\s+(?P<version>.*?)\s+(?P<commit>[aA-fF0-9]{12})\s+(?P<branch>.*?)\s+(?P<ref>\S+)\s+(?P<origin>.*?)\s+(?P<application>\S+)\s+(?P<runtime>.*?)\s+(?P<arch>(x86_64|i386|aarch64|arm))(|\s+(?P<options>.*))$'
-        proc = await self.digestCLIOutput(self, cmd, regex, CLIPostProcessor.getRemotePackageList) # type: ignore
-        return proc
-    async def getLocalPackageList(self):
-        logging.info('Received request for list of local packages')
-        cmd = 'flatpak list -a --columns=name:f,installation:f,description:f,size:f,version:f,active:f,branch:f,ref:f,origin:f,application:f,runtime:f,arch:f,options:f,latest:f'
-        regex = r'(?P<name>.*?)\s+(?P<installation>(system|user))\s+(?P<description>.*)\s+(?P<installed_size>((\d+(\.\d+)?)|(\.\d+)).(bytes|kB|MB|GB|TB|PB))\s+(?P<version>.*?)\s+(?P<active>[aA-fF0-9]{12})\s+(?P<branch>.*?)\s+(?P<ref>\S+)\s+(?P<origin>.*?)\s+(?P<application>[^\s,]+)\s+(?P<runtime>.*?)\s+(?P<arch>(x86_64|i386|aarch64|arm))\s+(?P<options>.*)\s+(?P<latest>(-|[aA-fF0-9]{12}))$'
-        LPLApplication = await self.digestCLIOutput(self, f'{cmd} --app', regex, CLIPostProcessor.getLocalPackageList, packageType="app") # type: ignore
-        LPLRuntime     = await self.digestCLIOutput(self, f'{cmd} --runtime', regex, CLIPostProcessor.getLocalPackageList, packageType="runtime") # type: ignore
-        LocalPackageList = LPLRuntime['output'] + LPLApplication['output']
-        returncode = LPLRuntime['returncode'] | LPLApplication['returncode']
-        stdout = "{}\n{}".format(LPLRuntime['stdout'], LPLApplication['stdout'])
-        stderr = "{}\n{}".format(LPLRuntime['stderr'], LPLApplication['stderr'])
-        return {'output': LocalPackageList, 'returncode': returncode, 'stdout': stdout, 'stderr': stderr}
+    async def _relay(self, reader):
+        try:
+            while line := await reader.readline():
+                # Handled in its own frame, so no reference to a reply outlives it
+                # while the relay waits for the next line.
+                if len(line) > TRIM_LINE_BYTES:
+                    self._trim_armed = True
+                await self._handle(line)
+                line = None
+                self._postpone_trim()
+        except Exception as error:
+            self._fail(f"native backend relay failed: {error}")
+        finally:
+            self._writer.close()
+            if self._error is None:
+                self._fail("native backend stopped")
 
-    # Backend commands that don't need output
-    async def MaskPackage(self, pkgref):
-        logging.info(f'Received request to mask package: {pkgref}')
-        return await self.pyexec_subprocess(self, f'flatpak mask {pkgref}') # type: ignore
-    async def UnMaskPackage(self, pkgref):
-        logging.info(f'Received request to unmask package: {pkgref}')
-        return await self.pyexec_subprocess(self, f'flatpak mask --remove {pkgref}') # type: ignore
-    async def InstallPackage(self, pkgref, appDataDevice):
-        logging.info(f'Received request to install package: {pkgref}')
-        statInfo = os.stat(defaultAppDataDirectory)
-        uid = statInfo.st_uid
-        gid = statInfo.st_gid
-        appDataDeviceDestination = await self.getDefaultOrHomeDevice(self, appDataDevice) # type: ignore
-        appName = pkgref.split('/')[0]
-        appdataDestination = os.path.join(appDataDeviceDestination, appName)
-        appdataSymlink = os.path.join(defaultAppDataDirectory, appName)
-        # Create destination folder
-        if not os.path.exists(appdataDestination):
-            logging.info(f'Creating appdata directory: {appdataDestination}')
-            os.makedirs(appdataDestination, exist_ok=True)
-            helpers.singleSubPathChown(appDataDeviceDestination, appdataDestination, uid, gid)
-        # Recreate symlink
-        if not os.path.exists(appdataSymlink) and appdataDestination != appdataSymlink:
-            logging.info(f'Creating symlink: {appdataDestination} => {appdataSymlink}')
-            os.symlink(appdataDestination, appdataSymlink)
-            os.chown(appdataSymlink, uid, gid, follow_symlinks=False)
-        return await self.pyexec_subprocess(self, f'flatpak install --noninteractive {pkgref}') # type: ignore
-    async def UnInstallPackage(self, pkgref, removeUnused = False):
-        logging.info(f'Received request to uninstall package: {pkgref}')
-        cmd = f'flatpak uninstall --noninteractive'
-        if removeUnused: cmd += ' --no-related' # Add --no-related for when using RemoveUnusedPackages function
-        return await self.pyexec_subprocess(self, '{} {}'.format(cmd, pkgref)) # type: ignore
-    async def UpdatePackage(self, pkgref):
-        logging.info(f'Received request to update package: {pkgref}')
-        return await self.pyexec_subprocess(self, f'flatpak install --noninteractive --no-auto-pin --or-update {pkgref}') # type: ignore
-    async def RepairPackages(self, dryrun = True):
-        cmd = 'flatpak repair'
-        if dryrun: cmd += ' --dry-run'
-        logging.info('Received request to repair flatpak installation')
-        return await self.pyexec_subprocess(self, cmd) # type: ignore
+    async def _handle(self, line):
+        message = json.loads(line)
+        del line
+        if message.get("type") == 1:
+            reply = self._pending.get(message.get("id"))
+            if reply is None or reply.done():
+                return
+            if message.get("success"):
+                reply.set_result(message.get("res"))
+            else:
+                reply.set_exception(RuntimeError(message.get("res")))
+        elif message.get("type") == 2:
+            await decky.emit(message["event"], *message.get("args", []))
 
+    def _postpone_trim(self):
+        # glibc keeps freed reply memory in its arenas. After a large reply, give
+        # it back only once the relay has been quiet: any call or reply restarts
+        # the wait, so the trim and its page refaults stay out of active traffic.
+        if not self._trim_armed or _malloc_trim is None:
+            return
+        if self._trim is not None:
+            self._trim.cancel()
+        self._trim = asyncio.get_running_loop().call_later(TRIM_DELAY_SECONDS, self._idle_trim)
 
-    async def getDefaultOrHomeDevice(self, appDataDevice: str):
-        if appDataDevice == 'DefaultHome':
-            appDataDevice = defaultAppDataDirectory
+    def _idle_trim(self):
+        self._trim = None
+        if self._pending:
+            self._postpone_trim()
+            return
+        self._trim_armed = False
+        _malloc_trim(0)
+
+    def _fail(self, error):
+        self._error = error
+        self._ready.set()
+        for reply in self._pending.values():
+            if not reply.done():
+                reply.set_exception(RuntimeError(error))
+
+    async def _unload(self):
+        self._deadline = time.monotonic() + STOP_SECONDS
+        if self._process is not None:
+            self._process.send_signal(signal.SIGTERM)
+            _wait(self._process, self._deadline)
+        if self._directory is not None:
+            shutil.rmtree(self._directory, ignore_errors=True)
+
+    async def _uninstall(self):
+        # Upstream reports an uninstall only after _unload, so run the backend's
+        # uninstall hook alone in a second process.
+        deadline = self._deadline or time.monotonic() + STOP_SECONDS
+        try:
+            process = _start({"DECKY_PLUGIN_HOOK": "uninstall"})
+        except Exception as error:
+            decky.logger.error(f"Could not run the backend uninstall hook: {error}")
         else:
-            appDataDevice = os.path.join(appDataDevice, '.steamos', 'autoflatpaks', 'appdata')
-        return appDataDevice
-
-    async def getAppDataDirectoryList(self, appDataDevice: str):
-        appDataDevice = await self.getDefaultOrHomeDevice(self, appDataDevice) # type: ignore
-        allAppDataFolders = os.listdir(appDataDevice)
-        output = []
-        for folder in allAppDataFolders:
-            if os.path.islink(os.path.join(appDataDevice, folder)): continue
-            output.append(folder)
-        return {'output': output, 'returncode': 0, 'stdout': '', 'stderr': ''}
-    async def migrateAppData(self, pkgref, appDataSource: str, appDataDevice: str):
-        # Arguments:
-        #   - Package reference: org.kde.Platform
-        #   - Destination path: /run/media/mmcblk0p1 => Target device to place appdata                  /.steamos/autoflatpaks/app
-        statInfo = os.stat(defaultAppDataDirectory)
-        uid = statInfo.st_uid
-        gid = statInfo.st_gid
-        appdataSymlink = os.path.join(defaultAppDataDirectory, pkgref)
-        appdataSource = await self.getDefaultOrHomeDevice(self, appDataSource) # type: ignore
-        appdataSource = os.path.join(appdataSource, pkgref)
-        appDataDeviceDestination = await self.getDefaultOrHomeDevice(self, appDataDevice) # type: ignore
-        appdataDestination = os.path.join(appDataDeviceDestination, pkgref)
-        ldso = os.path.join(appdataSymlink, '.ld.so')
-        output = True
-        stderr = ''
-        logging.info(f'Received request to migrate AppData for {pkgref}: {appdataSource} => {appdataDestination}')
+            _wait(process, deadline)
+            if process.returncode:
+                decky.logger.error(f"Backend uninstall hook exited with {process.returncode}")
+        # Upstream leaves the runtime directory in place after an uninstall.
         try:
-            # Remove symlink
-            if os.path.islink(appdataSymlink):
-                logging.info(f'Unlinking {appdataSymlink}')
-                os.unlink(appdataSymlink)
-
-            # Create destination folder
-            if not os.path.exists(appDataDeviceDestination):
-                logging.info(f'Creating folder {appDataDeviceDestination}')
-                os.makedirs(appDataDeviceDestination, exist_ok=True)
-                helpers.singleSubPathChown(appDataDevice, appDataDeviceDestination, uid, gid)
-
-            # Copy from source to destination
-            logging.info(f'Shutil copy2: {appdataSource} => {appdataDestination}')
-            shutil.copytree(appdataSource, appdataDestination, dirs_exist_ok=True)
-            helpers.recursiveChown(appdataDestination, uid, gid)
-
-            # Delete source
-            logging.info(f'Shutil rmtree: {appdataSource}')
-            shutil.rmtree(appdataSource)
-
-            # Recreate symlink
-            if not os.path.exists(appdataSymlink):
-                logging.info(f'Creating symlink: {appdataDestination} => {appdataSymlink}')
-                os.symlink(appdataDestination, appdataSymlink)
-                os.chown(appdataSymlink, uid, gid, follow_symlinks=False)
-            
-            # Clear .ld.so cache
-            if os.path.exists(ldso) and os.path.isdir(ldso):
-                logging.info(f'Removing .ld.so cache: {ldso}')
-                shutil.rmtree(ldso)
-        except Exception as e:
-            stderr = e
-            logging.info(f'Failed to migrate AppData: {appdataSource} => {appdataDestination}')
-            output = False
-        return {'output': output, 'returncode': not output, 'stdout': '', 'stderr': stderr}
+            os.unlink(_copy_path())
+        except FileNotFoundError:
+            pass
