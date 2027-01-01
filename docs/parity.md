@@ -17,10 +17,10 @@ Compared with jurassicplayer/decky-autoflatpaks 1.6.8. Tested on 2027-01-01 on a
 | Update interval (days, hours, minutes) | Three sliders, 5 minutes minimum | pass | Saved to `settings.json`; 0 becomes 5 |
 | Check on boot | "Check after startup" | pass | Updates were listed after a Steam restart without a manual check |
 | Unattended upgrades | "Install updates automatically" | pass | Timer started the check and updated the only package that was not held |
-| Toast and sound toggles | Same | pass | Both notifications seen; toggle combinations are not audio-tested |
+| Toast and sound toggles | Same | pass | All four combinations of the switches sent the correct toast and sound values to Decky; the sound was not listened to |
 | Package list, installed and remote | Same, plus the installation and branch in each row | pass, both | 19369 packages in 3.8 s |
 | Filters: search, type, status, mask, sort | Same; search ignores case | pass | Filter dialog used on the VM; logic covered by tests |
-| Aggressive filtering | Same; the switch now works (it was always on) | pass | Covered by tests |
+| Aggressive filtering | Same; the switch now works (it was always on) | pass | 4414 apps with the switch off, 3510 with it on |
 | Package information | Same, plus version, source and end-of-life text | pass | Dialog |
 | Action queue, apply, continue after failure | Same; removals ask for confirmation | pass | One refused and one good action in the same queue |
 | Install | Same, with a choice of installation | pass, both | 57 s user and 33 s system, including runtimes; no password |
