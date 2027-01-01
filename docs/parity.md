@@ -28,7 +28,7 @@ Compared with jurassicplayer/decky-autoflatpaks 1.6.8. Tested on 2027-01-01 on a
 | Update one package | Same | user: pass. System: see limits | User: older commit to latest |
 | Update a masked package, keep the mask | Same | pass | Updated, mask still set |
 | Mask and unmask ("hold" and "release") | Same | user: pass. System: refused with a clear error | "SteamOS did not allow this change to system-wide apps…" |
-| Parent mask for Locale and Debug packages | Same, plus wildcard masks | pass | Covered by tests |
+| Parent mask for Locale and Debug packages | Same, plus wildcard masks | pass | A hold on ProtonPlus also held its Locale package, and both left the update list; wildcards covered by tests |
 | Default app data location | Same | pass | Install created the folder on a second drive and the link in `~/.var/app` |
 | Migrate app data | Same; copies first, then switches, then deletes | pass | Home to drive and back; content, link and modification time kept |
 | Running app check before migration and repair | Same | pass | Repair refused while the test app was running |
