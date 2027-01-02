@@ -10,6 +10,7 @@
       "update",
       "manager"
     ],
-    "description": "Manage Flatpak apps and automatic updates from Steam Settings. Uninstall the original AutoFlatpaks first."
+    "description": "Manage Flatpak apps and automatic updates from Steam Settings. Uninstall the original AutoFlatpaks first.",
+    "image": "https://raw.githubusercontent.com/beallio/decky-autoflatpaks-rust/main/assets/packages.png"
   }
 }
